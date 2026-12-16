@@ -25,7 +25,7 @@ checkpoint = do
   modify (+ 10)
 
 prediction :: (Either String (), Int)
-prediction = todo "prediction"
+prediction = (Left "stop", 2)
 
 
 -- 1.2. Сумма дерева с ограничением.
@@ -51,14 +51,23 @@ data TooBigTreeError = TooBigTreeError
 data Tree a = Leaf | Node (Tree a) a (Tree a)
   deriving (Eq, Show)
 
-sumTree :: Monad m => Int -> Tree Integer -> m Integer
-sumTree = todo "sumTree"
+sumTree :: (MonadState Int m, MonadError TooBigTreeError m) => Int -> Tree Integer -> m Integer
+sumTree limit tree = do
+  modify (+1)
+  counter <- get
+  if (counter > limit)
+    then throwError TooBigTreeError
+    else case tree of
+      Leaf -> pure 0
+      Node left x right -> sumTree limit left >>= \l -> sumTree limit right >>= \r -> pure (l + x + r)
+
+
 
 sumTreeDelimited :: Int -> Tree Integer -> (Either TooBigTreeError Integer, Int)
 sumTreeDelimited limit tree = run (sumTree limit tree)
   where
     run :: ExceptT TooBigTreeError (State Int) a -> (Either TooBigTreeError a, Int)
-    run = todo "запуск обхода"
+    run f = runState (runExceptT f) 0
 
 
 -- 1.3. Слой ошибок.
@@ -83,13 +92,21 @@ instance Monad m => Applicative (EitherT e m) where
   (<*>) = ap
 
 instance Monad m => Monad (EitherT e m) where
-  (>>=) = todo "EitherT.>>="
+  mx >>= k = EitherT $ do
+    v <- runEitherT mx
+    case v of
+      Left e -> pure (Left e)
+      Right a -> runEitherT (k a)
 
-todoImpl ''MonadTrans ''EitherT
+instance MonadTrans (EitherT e) where
+  lift = EitherT . fmap Right
+
 
 instance Monad m => MonadError e (EitherT e m) where
-  throwError = todo "throwError"
-  catchError = todo "catchError"
+  throwError = EitherT . pure . Left
+  catchError f h = EitherT $ runEitherT f >>= \case
+    Left e -> runEitherT $ h e
+    Right a -> pure $ Right a 
 
 
 -- 1.4. Калькулятор.
@@ -107,9 +124,9 @@ instance Monad m => MonadError e (EitherT e m) where
 
 mainCalc :: IO (Either String Int)
 mainCalc = runEitherT do
-  args <- todo "чтение аргументов" getArgs
+  args <- lift getArgs
   (n, divisors) <- readOperands args
-  todo "деление и обработка ошибки" n divisors
+  catchError (foldM safeDiv n divisors) (\e -> throwError $ "Eval error: " <> e)
 
 readOperands :: MonadError String m => [String] -> m (Int, [Int])
 readOperands = \case
